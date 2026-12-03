@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: mediscan-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mediscan_db
+      POSTGRES_USER: mediscan_user
+      POSTGRES_PASSWORD: mediscan_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mediscan_user -d mediscan_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mediscan-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - ENVIRONMENT=production
+      - DATABASE_URL=postgresql+psycopg://mediscan_user:mediscan_password@db:5432/mediscan_db
+      - JWT_SECRET_KEY=production-secure-random-token-change-in-prod-min-32-chars
+      - CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]
+      - AI_PROVIDER=mock  # Set to 'ollama' or 'hosted' in production
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - OLLAMA_MODEL=llama3.2:3b-instruct-q4_K_M
+      - STORAGE_BACKEND=local
+      - STORAGE_LOCAL_PATH=/app/backend/uploads
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads_data:/app/backend/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8000
+        NEXT_PUBLIC_API_URL: /api/v1
+    container_name: mediscan-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres_data:
+  uploads_data:
